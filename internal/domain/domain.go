@@ -470,7 +470,8 @@ type DictItemPatch struct {
 // kind 是协议，不是厂商：DeepSeek、Moonshot 这类兼容 OpenAI 的厂商一律 kind=openai，
 // 厂商身份放在 extra.preset 上（见 ProviderPresetDeepSeek）。
 const (
-	ProviderOpenAI    = "openai" // OpenAI 及一切 /v1/chat/completions 兼容端点（DeepSeek、Moonshot、vLLM…）
+	ProviderChatGPT   = "chatgpt" // ChatGPT plan OAuth over the Responses API
+	ProviderOpenAI    = "openai"  // OpenAI 及一切 /v1/chat/completions 兼容端点（DeepSeek、Moonshot、vLLM…）
 	ProviderAnthropic = "anthropic"
 	ProviderGemini    = "gemini"
 	ProviderOllama    = "ollama" // 本地，不需要 api_key
@@ -492,8 +493,10 @@ type AgentProvider struct {
 	IsDefault bool   `json:"is_default"`
 
 	// APIKeyMasked 形如 sk-…abcd，仅供界面显示「已配置」；从不返回原文。
-	APIKeyMasked string `json:"api_key_masked"`
-	HasAPIKey    bool   `json:"has_api_key"`
+	APIKeyMasked   string `json:"api_key_masked"`
+	HasAPIKey      bool   `json:"has_api_key"`
+	OAuthConnected bool   `json:"oauth_connected,omitempty"`
+	OAuthAccount   string `json:"oauth_account,omitempty"`
 
 	Extra     map[string]any `json:"extra"` // temperature / timeout / 组织 ID 之类
 	CreatedAt time.Time      `json:"created_at"`
@@ -501,6 +504,10 @@ type AgentProvider struct {
 
 	// LastTest 是最近一次「测试连接」的结论（0046），没测过或改了连接配置后为 nil。
 	LastTest *ProviderLastTest `json:"last_test"`
+}
+
+func (p *AgentProvider) NeedsChatGPTLogin() bool {
+	return p.Kind == ProviderChatGPT && !p.OAuthConnected
 }
 
 // ProviderLastTest 是落库的测试结论：ProviderTestResult 加上测试时间。

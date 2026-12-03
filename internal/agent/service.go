@@ -35,7 +35,8 @@ type Service struct {
 	// PluginSkills 是在跑的插件登记的技能，Agent 挂了它们时要能取到；nil 时只有内置和自定义技能
 	PluginSkills func() []store.Skill
 	// NewChat 按服务商建模型客户端，nil 时用 New；测试用它换成假的
-	NewChat func(kind, baseURL, apiKey string) (Chat, error)
+	NewChat      func(kind, baseURL, apiKey string) (Chat, error)
+	ChatGPTToken ChatGPTToken
 	// RetryDelays 是 Complete 遇到连不上、限流、5xx 时每次重来前的等待；nil 用默认（2s、5s），测试设成很短
 	RetryDelays []time.Duration
 	// Breaker 是按服务商的熔断（breaker.go），零值用默认配置；Complete、RunAgent 都经过它
@@ -106,12 +107,12 @@ func (s *Service) provider(ctx context.Context, id string) (*domain.AgentProvide
 		return nil, err
 	}
 	for _, p := range list {
-		if p.IsDefault && p.Enabled {
+		if p.IsDefault && p.Enabled && !p.NeedsChatGPTLogin() {
 			return p, nil
 		}
 	}
 	for _, p := range list {
-		if p.Enabled {
+		if p.Enabled && !p.NeedsChatGPTLogin() {
 			return p, nil
 		}
 	}
@@ -129,11 +130,7 @@ func (s *Service) client(ctx context.Context, providerID, model string) (Chat, s
 
 // clientFor 同 client，服务商已经取好；客户端包上这个服务商的熔断（breaker.go）。
 func (s *Service) clientFor(ctx context.Context, p *domain.AgentProvider, model string) (Chat, string, error) {
-	key, err := s.Store.ProviderAPIKey(ctx, p.ID)
-	if err != nil {
-		return nil, "", err
-	}
-	c, err := s.chat(p.Kind, p.BaseURL, key)
+	c, err := s.providerChat(ctx, p)
 	if err != nil {
 		return nil, "", err
 	}
@@ -144,6 +141,20 @@ func (s *Service) clientFor(ctx context.Context, p *domain.AgentProvider, model 
 		return nil, "", fmt.Errorf("服务商「%s」没有设置模型", p.Name)
 	}
 	return &guardedChat{inner: c, b: &s.Breaker, id: p.ID, name: p.Name}, model, nil
+}
+
+func (s *Service) providerChat(ctx context.Context, p *domain.AgentProvider) (Chat, error) {
+	if p.Kind == domain.ProviderChatGPT {
+		if p.NeedsChatGPTLogin() || s.ChatGPTToken == nil {
+			return nil, errors.New("请在模型服务商中登录 ChatGPT 并授权使用订阅")
+		}
+		return NewChatGPT(p.ID, s.ChatGPTToken), nil
+	}
+	key, err := s.Store.ProviderAPIKey(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	return s.chat(p.Kind, p.BaseURL, key)
 }
 
 // Complete 用指定的服务商（没指定用默认的）补全一段提示词，回模型说的原文。

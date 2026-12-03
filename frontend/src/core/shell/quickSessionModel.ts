@@ -1,13 +1,13 @@
 // powered by dsh - https://github.com/deepseek-ai/deepseek-harness
 
 // 快速新建会话的挑选规则，界面在 QuickSession.tsx
-import type { Agent, AgentProvider } from '../data'
+import { providerEnabled, type Agent, type AgentProvider } from '../data'
 
 /** Agent、服务商多时只露这么多个，其余在「更多」里搜 */
 export const CHIPS = 7
 
 /** 能直接开聊的服务商：启用了、有默认模型 */
-export const usableProvider = (p: AgentProvider) => p.enabled && !!p.model.trim()
+export const usableProvider = (p: AgentProvider) => providerEnabled(p) && !!p.model.trim()
 
 /** 能开会话的 Agent：只列启用的（SPEC-sessions-4.3） */
 export const usableAgent = (a: Agent) => a.enabled

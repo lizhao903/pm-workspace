@@ -3,7 +3,7 @@
 // 选服务商和模型（新会话「更多」里的旧方式，SPEC-sessions-1.6；会话头部换模型，SPEC-sessions-1.46）：
 // 服务商一列（停用的置灰），模型拉得到列表就从列表挑（当前默认模型一定在里面），拉不到就手填。
 import { useState } from 'react'
-import { useProviderModels, type AgentProvider } from '../data'
+import { providerEnabled, useProviderModels, type AgentProvider } from '../data'
 import { Avatar, Input, SearchSelect, cls } from '../ui'
 import { avatarName } from './chatModel'
 
@@ -22,7 +22,7 @@ export type ProviderModelState = {
 export function useProviderModelState(providers: readonly AgentProvider[], init?: { pid: string; model: string }): ProviderModelState {
   const [pid, setPid] = useState(() => {
     if (init?.pid) return init.pid
-    const usable = providers.filter((p) => p.enabled)
+    const usable = providers.filter(providerEnabled)
     return (usable.find((p) => p.is_default) ?? usable[0])?.id ?? ''
   })
   const [models, setModels] = useState<Record<string, string>>(() => (init?.pid ? { [init.pid]: init.model } : {}))
@@ -40,8 +40,9 @@ export function ProviderModelPicker({ providers, state, label = '用哪个服务
   label?: string
 }) {
   const { pid, setPid, provider, model, setModel } = state
-  const list = useProviderModels(pid, !!provider?.enabled)
-  const modelOpts = [...new Set([...(provider?.model ? [provider.model] : []), ...(model ? [model] : []), ...(list.data ?? [])])]
+  const usable = !!provider && providerEnabled(provider)
+  const list = useProviderModels(pid, usable)
+  const modelOpts = [...new Set([...(provider?.model ? [provider.model] : []), ...(model ? [model] : []), ...(list.data ?? provider?.last_test?.models ?? [])])]
     .map((m) => ({ value: m, label: m, hint: m === provider?.model ? '默认' : undefined }))
 
   return (
@@ -50,15 +51,15 @@ export function ProviderModelPicker({ providers, state, label = '用哪个服务
       <div className="agent-pick-list" role="radiogroup" aria-label="服务商">
         {providers.map((p) => (
           <button key={p.id} type="button" role="radio" aria-checked={p.id === pid} className={cls('menu-item', p.id === pid && 'on')}
-            disabled={!p.enabled} onClick={() => setPid(p.id)}>
+            disabled={!providerEnabled(p)} onClick={() => setPid(p.id)}>
             <Avatar name={avatarName(p)} size={20} />
             <span className="ellipsis">{p.name || '未命名'}</span>
-            <span className="list-sub">{p.enabled ? p.model || p.kind : '已停用'}</span>
+            <span className="list-sub">{!p.enabled ? '已停用' : p.kind === 'chatgpt' && !p.oauth_connected ? '待登录' : p.model || p.kind}</span>
           </button>
         ))}
         {!providers.length && <div className="io-empty">还没有服务商，先到「设置」里配一个</div>}
       </div>
-      {provider?.enabled && (
+      {usable && (
         <label className="agent-pick-field agent-pick-model">
           <span className="list-sub">模型</span>
           {modelOpts.length > 1 ? (

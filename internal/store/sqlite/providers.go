@@ -28,12 +28,12 @@ var errNoVault = errors.New("vault is not attached: provider api keys cannot be 
 // providerInsertCols 是写入用的列。api_key 一律写空串，只有 0015 之前的老行里还有明文，
 // 启动时 AttachVault 会把它们搬进保险箱。
 const providerInsertCols = `id, name, kind, base_url, model, api_key, api_key_secret_id,
-	enabled, is_default, extra, created_at, updated_at`
+	enabled, is_default, extra, created_at, updated_at, oauth_account, oauth_connected, last_test`
 
 // providerCols 连带保险箱条目的脱敏提示一起读：hint 为 NULL 表示条目不存在。
 // 老行的 api_key 仍要读出来，没迁移之前脱敏要看它；scanProvider 拿到后立刻折掉。
 const providerCols = `p.id, p.name, p.kind, p.base_url, p.model, p.api_key, v.hint,
-	p.enabled, p.is_default, p.extra, p.created_at, p.updated_at, p.last_test`
+	p.enabled, p.is_default, p.extra, p.created_at, p.updated_at, p.last_test, p.oauth_account, p.oauth_connected`
 
 const providerFrom = ` FROM agent_providers p
 	LEFT JOIN vault_secrets v ON p.api_key_secret_id <> '' AND v.id = p.api_key_secret_id`
@@ -120,6 +120,7 @@ func (s *Store) sealProviderKey(ctx context.Context, providerID, key string) (*v
 // 端点让它自己补上；填了就以用户填的为准（自建兼容端点、代理都靠这个）。
 var providerDefaultBaseURL = map[string]string{
 	domain.ProviderOpenAI:    "https://api.openai.com/v1",
+	domain.ProviderChatGPT:   "https://api.openai.com/v1",
 	domain.ProviderAnthropic: "https://api.anthropic.com",
 	domain.ProviderGemini:    "https://generativelanguage.googleapis.com/v1beta",
 	domain.ProviderOllama:    "http://localhost:11434",
@@ -142,7 +143,9 @@ func defaultBaseURL(kind string, extra map[string]any) string {
 }
 
 // providerNeedsKey 标记哪些 kind 必须有密钥。ollama 跑在本机，没有鉴权。
-func providerNeedsKey(kind string) bool { return kind != domain.ProviderOllama }
+func providerNeedsKey(kind string) bool {
+	return kind != domain.ProviderOllama && kind != domain.ProviderChatGPT
+}
 
 // --- 查询 ---
 
@@ -198,14 +201,17 @@ func getProviderTx(ctx context.Context, tx *sql.Tx, id string) (*domain.AgentPro
 //
 // 密钥在保险箱里；条目被单独删掉时按「未配置」回空串。0015 之前的老行还没搬时直接回明文。
 func (s *Store) ProviderAPIKey(ctx context.Context, id string) (string, error) {
-	var legacyKey, secretID string
+	var legacyKey, secretID, kind string
 	err := s.db.R.QueryRowContext(ctx,
-		`SELECT api_key, api_key_secret_id FROM agent_providers WHERE id=?`, id).Scan(&legacyKey, &secretID)
+		`SELECT api_key, api_key_secret_id, kind FROM agent_providers WHERE id=?`, id).Scan(&legacyKey, &secretID, &kind)
 	if noRows(err) {
 		return "", notFound("agent provider")
 	}
 	if err != nil {
 		return "", fmt.Errorf("get provider api key: %w", err)
+	}
+	if kind == domain.ProviderChatGPT {
+		return "", nil
 	}
 	if legacyKey != "" || secretID == "" {
 		return legacyKey, nil
@@ -229,6 +235,10 @@ func (s *Store) ProviderAPIKey(ctx context.Context, id string) (string, error) {
 // CreateProvider 的 apiKey 是独立入参而不是结构体字段：domain.AgentProvider 里
 // 压根没有放明文的地方，这样「读出来的东西不小心又写回去」在类型上就不成立。
 func (s *Store) CreateProvider(ctx context.Context, in *domain.AgentProvider, apiKey string) (*domain.AgentProvider, error) {
+	return s.createProvider(ctx, in, apiKey, "", nil)
+}
+
+func (s *Store) createProvider(ctx context.Context, in *domain.AgentProvider, apiKey, oauth string, lastTest *domain.ProviderLastTest) (*domain.AgentProvider, error) {
 	if in == nil {
 		return nil, validation("provider", "is required")
 	}
@@ -245,6 +255,9 @@ func (s *Store) CreateProvider(ctx context.Context, in *domain.AgentProvider, ap
 		return nil, err
 	}
 	p.BaseURL = normalizeBaseURL(p.BaseURL, defaultBaseURL(p.Kind, p.Extra))
+	if p.Kind == domain.ProviderChatGPT && (oauth == "" || apiKey != "") {
+		return nil, validation("kind", "ChatGPT requires OAuth authorization")
+	}
 	if providerNeedsKey(p.Kind) && apiKey == "" {
 		return nil, validation("api_key", "is required for "+p.Kind+" providers")
 	}
@@ -256,7 +269,20 @@ func (s *Store) CreateProvider(ctx context.Context, in *domain.AgentProvider, ap
 	p.ID = idgen.Prefixed("apv")
 	now := nowStr()
 
-	sec, err := s.sealProviderKey(ctx, p.ID, apiKey)
+	var lastTestJSON any
+	if lastTest != nil {
+		encoded, err := json.Marshal(lastTest)
+		if err != nil {
+			return nil, err
+		}
+		lastTestJSON = string(encoded)
+	}
+	var sec *vault.Secret
+	if oauth != "" {
+		sec, err = s.sealChatGPT(ctx, p.ID, oauth)
+	} else {
+		sec, err = s.sealProviderKey(ctx, p.ID, apiKey)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -280,20 +306,23 @@ func (s *Store) CreateProvider(ctx context.Context, in *domain.AgentProvider, ap
 			}
 		}
 		_, err := tx.ExecContext(ctx,
-			`INSERT INTO agent_providers (`+providerInsertCols+`) VALUES (?,?,?,?,?,'',?,?,?,?,?,?)`,
+			`INSERT INTO agent_providers (`+providerInsertCols+`) VALUES (?,?,?,?,?,'',?,?,?,?,?,?,?,?,?)`,
 			p.ID, p.Name, p.Kind, p.BaseURL, p.Model, secretID,
-			boolInt(p.Enabled), boolInt(p.IsDefault), extraJSON, now, now)
+			boolInt(p.Enabled), boolInt(p.IsDefault), extraJSON, now, now, p.OAuthAccount, boolInt(p.OAuthConnected), lastTestJSON)
 		if err != nil {
 			return fmt.Errorf("insert provider: %w", err)
 		}
 		return nil
 	})
 	if err != nil {
-		s.dropProviderSecret(ctx, secretID)
+		s.dropProviderSecret(context.WithoutCancel(ctx), secretID)
 		return nil, err
 	}
 
-	p.APIKeyMasked, p.HasAPIKey = hint, secretID != ""
+	if p.Kind != domain.ProviderChatGPT {
+		p.APIKeyMasked, p.HasAPIKey = hint, secretID != ""
+	}
+	p.LastTest = lastTest
 	p.Extra = decodeProviderExtra(extraJSON)
 	p.CreatedAt, p.UpdatedAt = parseTime(now), parseTime(now)
 	return &p, nil
@@ -323,6 +352,9 @@ func (s *Store) UpdateProvider(ctx context.Context, id string, in domain.AgentPr
 		cur, err := getProviderTx(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		if cur.Kind == domain.ProviderChatGPT && (in.APIKey != nil || in.BaseURL != nil || in.Kind != nil) || in.Kind != nil && strings.TrimSpace(*in.Kind) == domain.ProviderChatGPT {
+			return validation("kind", "ChatGPT credentials and endpoint are managed by OAuth")
 		}
 		// legacyKey 是 0015 之前的老明文，只在没搬进保险箱的行里有；不换密钥时原样保留。
 		var legacyKey string
@@ -492,9 +524,9 @@ func scanProvider(sc rowScanner) (*domain.AgentProvider, error) {
 	var p domain.AgentProvider
 	var apiKey, extra, created, updated string
 	var hint, lastTest sql.NullString
-	var enabled, isDefault int
+	var enabled, isDefault, oauthConnected int
 	if err := sc.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.Model, &apiKey, &hint,
-		&enabled, &isDefault, &extra, &created, &updated, &lastTest); err != nil {
+		&enabled, &isDefault, &extra, &created, &updated, &lastTest, &p.OAuthAccount, &oauthConnected); err != nil {
 		return nil, err
 	}
 	if lastTest.Valid && lastTest.String != "" {
@@ -506,6 +538,8 @@ func scanProvider(sc rowScanner) (*domain.AgentProvider, error) {
 	p.Enabled, p.IsDefault = enabled != 0, isDefault != 0
 	// 明文到此为止：老行只留折出来的掩码，搬进保险箱的用保险箱的脱敏提示。
 	switch {
+	case p.Kind == domain.ProviderChatGPT:
+		p.OAuthConnected = oauthConnected != 0 && hint.Valid
 	case apiKey != "":
 		p.APIKeyMasked, p.HasAPIKey = maskAPIKey(apiKey), true
 	case hint.Valid:
@@ -531,12 +565,12 @@ func maskAPIKey(key string) string {
 
 func checkProviderKind(kind string) error {
 	switch kind {
-	case domain.ProviderOpenAI, domain.ProviderAnthropic, domain.ProviderGemini, domain.ProviderOllama:
+	case domain.ProviderOpenAI, domain.ProviderAnthropic, domain.ProviderGemini, domain.ProviderOllama, domain.ProviderChatGPT:
 		return nil
 	case "":
 		return validation("kind", "is required")
 	default:
-		return validation("kind", "must be one of openai, anthropic, gemini, ollama")
+		return validation("kind", "must be one of openai, anthropic, gemini, ollama, chatgpt")
 	}
 }
 

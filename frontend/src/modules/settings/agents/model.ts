@@ -53,7 +53,8 @@ export const choiceKey = (providerId: string, model: string) => `${providerId}\u
 export function providerProblem(p: AgentProvider, check?: ProviderCheck): string | undefined {
   if (!p.enabled) return `${p.name} 已停用`
   // Ollama 不要求 API Key（后端 providerNeedsKey）
-  if (p.kind !== 'ollama' && !p.has_api_key) return `${p.name} 还没配 API Key`
+  if (p.kind === 'chatgpt' && !p.oauth_connected) return `${p.name} 需要登录 ChatGPT`
+  if (p.kind !== 'ollama' && p.kind !== 'chatgpt' && !p.has_api_key) return `${p.name} 还没配 API Key`
   if (check && !check.result.ok) return `${p.name} 连接异常`
   return undefined
 }

@@ -3,14 +3,14 @@
 // 模型服务商的增删改、设默认、测试连接（MP-01b）。契约见 docs/api-contract.md「Agent 供应商」。
 // 列表和类型沿用 agent.ts（AG-01a）；测试结果写进 agentKeys.models(id)，Agent 的模型下拉同一份缓存。
 // 改了连接配置的服务商把它的测试结果丢掉：凭证或地址变了，上次的结论不作数。
-import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { request } from '../api'
 import { agentApi, type AgentProvider, type ProviderTestResult } from './agent'
 import { agentKeys } from './agentKeys'
 import { useNotifyChange } from './invalidate'
 
 /** 后端认的协议；兼容 OpenAI 的厂商用 openai 加 extra.preset */
-export type ProviderProtocol = 'openai' | 'anthropic' | 'gemini' | 'ollama'
+export type ProviderProtocol = 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'chatgpt'
 
 export type ProviderInput = {
   name: string
@@ -27,12 +27,25 @@ export type ProviderPatch = Partial<Omit<ProviderInput, 'kind'>> & { kind?: Prov
 
 const path = (id: string) => `/api/agent-providers/${encodeURIComponent(id)}`
 
+type ChatGPTLogin = { id: string; authorization_url: string }
+type ChatGPTLoginResult =
+  | { status: 'pending'; authorization_url?: string }
+  | { status: 'failed'; message: string }
+  | { status: 'connected'; provider: AgentProvider }
+  | { status: 'needs_consent'; message: string; provider: AgentProvider }
+
+const chatGPTPath = '/api/agent-providers/chatgpt/oauth'
+
 export const providersApi = {
   create: (body: ProviderInput) => request<AgentProvider>('POST', '/api/agent-providers', { body }),
   patch: (id: string, body: ProviderPatch) => request<AgentProvider>('PATCH', path(id), { body }),
-  remove: (id: string) => request<null>('DELETE', path(id)),
+  remove: (id: string) => request<{ warning: string } | null>('DELETE', path(id)),
   setDefault: (id: string) => request<AgentProvider>('POST', `${path(id)}/default`, { body: {} }),
   test: (id: string) => agentApi.testProvider(id),
+  chatGPTStart: (body: { name: string; provider_id?: string }) => request<ChatGPTLogin>('POST', chatGPTPath, { body }),
+  chatGPTStatus: (id: string, signal?: AbortSignal) => request<ChatGPTLoginResult>('GET', chatGPTPath + '/' + encodeURIComponent(id), { signal }),
+  chatGPTCancel: (id: string) => request<null>('DELETE', chatGPTPath + '/' + encodeURIComponent(id)),
+  chatGPTSignOut: (id: string) => request<AgentProvider & { warning?: string }>('POST', path(id) + '/chatgpt/sign-out', { body: {} }),
 }
 
 /** 测试结果和测试时间；没测过是 undefined */
@@ -113,4 +126,32 @@ export function useTestProvider() {
     mutationFn: (id: string) => providersApi.test(id),
     onSuccess: (r, id) => { qc.setQueryData(agentKeys.models(id), r) },
   })
+}
+
+export function useChatGPTLoginStatus(id: string) {
+  return useQuery({
+    queryKey: ['chatgpt-oauth', id],
+    queryFn: ({ signal }) => providersApi.chatGPTStatus(id, signal),
+    enabled: !!id,
+    refetchInterval: (q) => !q.state.data || q.state.data.status === 'pending' ? 1200 : false,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
+}
+
+export function useChatGPTProviderChange() {
+  const qc = useQueryClient()
+  const notify = useNotifyChange()
+  return (p: AgentProvider) => {
+    qc.setQueryData<{ data: AgentProvider[] }>(agentKeys.providers, (previous) => {
+      if (!previous) return previous
+      const known = previous.data.some((item) => item.id === p.id)
+      const data = known ? previous.data.map((item) => item.id === p.id ? p : item) : [...previous.data, p]
+      return { ...previous, data }
+    })
+    if (p.last_test) qc.setQueryData(agentKeys.models(p.id), p.last_test)
+    else qc.removeQueries({ queryKey: agentKeys.models(p.id), exact: true })
+    void notify({ kind: 'agent-provider' })
+  }
 }

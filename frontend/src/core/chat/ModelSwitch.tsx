@@ -6,7 +6,7 @@
 import { useState } from 'react'
 import './chat.css'
 import {
-  errorText, usePatchAgent, useSwitchSessionModel, type Agent, type AgentProvider, type AgentSession,
+  errorText, providerEnabled, usePatchAgent, useSwitchSessionModel, type Agent, type AgentProvider, type AgentSession,
 } from '../data'
 import { Button, Checkbox, cls } from '../ui'
 import { modelLabel } from './chatModel'
@@ -27,6 +27,8 @@ export function ModelSwitch({ session, agent, providers, busy, readOnly }: {
   const [open, setOpen] = useState(false)
   const cur = modelLabel(session.provider_id, session.model, providers)
   const following = !!agent && !session.model_override
+  const active = providers.find((p) => p.id === (following ? agent?.provider_id : session.provider_id))
+  const usingPlan = active?.kind === 'chatgpt' && providerEnabled(active)
   return (
     <span className="model-switch-wrap">
       <button type="button" className={cls('chat-model', cur.disabled && 'warn', cur.gone && 'gone')} aria-expanded={open} aria-haspopup="dialog"
@@ -36,6 +38,8 @@ export function ModelSwitch({ session, agent, providers, busy, readOnly }: {
         <span className="ellipsis">{cur.text}</span>
         {agent && <span className="chat-model-tag">{following ? '跟随 Agent' : '本会话'}</span>}
       </button>
+      {usingPlan && <a className="chat-model-tag" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer"
+        title="管理 ChatGPT 用量">使用 ChatGPT 订阅 · 查看用量</a>}
       {open && !readOnly && (
         <ModelPanel session={session} agent={agent} providers={providers} busy={busy} onClose={() => setOpen(false)} />
       )}
@@ -66,7 +70,7 @@ function ModelPanel({ session, agent, providers, busy, onClose }: {
   const unchanged = mode === 'follow'
     ? !session.model_override
     : !!session.model_override === !!agent && choice.pid === session.provider_id && model === session.model && !asDefault
-  const valid = mode === 'follow' || (!!choice.provider?.enabled && !!model)
+  const valid = mode === 'follow' || (!!choice.provider && providerEnabled(choice.provider) && !!model)
   const blocked = busy ? '正在回复，等这一轮跑完再换模型' : ''
 
   const done = () => { setConfirming(false); onClose() }

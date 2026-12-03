@@ -152,14 +152,29 @@ func parseProviderInput(body []byte) (domain.AgentProviderInput, error) {
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	label, d := id, map[string]any{}
+	var warning string
 	if p, err := s.st.GetProvider(r.Context(), id); err == nil {
 		label, d = p.Name, providerDetail(p)
+		if p.Kind == domain.ProviderChatGPT {
+			if !s.checkLocalChatGPT(w, r) {
+				return
+			}
+			warning, err = s.signOutChatGPT(r.Context(), id)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+		}
 	}
 	if err := s.st.DeleteProvider(r.Context(), id); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	s.auditConfig(r, "delete", "agent_provider", id, "删除服务商 "+label, d)
+	if warning != "" {
+		respondData(w, http.StatusOK, map[string]string{"warning": warning})
+		return
+	}
 	respondData(w, http.StatusOK, nil)
 }
 
@@ -191,14 +206,19 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	// 明文密钥在这里取出，只往 http.Request 里去，绝不进响应体、日志或错误文本。
-	key, err := s.st.ProviderAPIKey(r.Context(), id)
-	if err != nil {
-		s.fail(w, r, err)
-		return
+	var res *domain.ProviderTestResult
+	if p.Kind == domain.ProviderChatGPT {
+		ctx, cancel := context.WithTimeout(r.Context(), providerTestTimeout)
+		defer cancel()
+		res = s.probeChatGPTProvider(ctx, id)
+	} else {
+		key, err := s.st.ProviderAPIKey(r.Context(), id)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		res = probeProvider(r.Context(), p, key)
 	}
-
-	res := probeProvider(r.Context(), p, key)
 	// 只记分类后的结论和供应商 id：探测用的 URL 里可能带着 key（Gemini 就是这么传的）。
 	if !res.OK {
 		s.log.Warn("provider test failed", "provider", p.ID, "kind", p.Kind, "reason", res.Message)
@@ -336,3 +356,23 @@ func decodeModels(kind string, body io.Reader) ([]string, error) {
 // providerNeedsKey 与 store 侧同名规则的一份镜像：这里要在发请求前就判掉，
 // 不然会拿着空 Bearer 打一次注定 401 的请求。
 func providerNeedsKey(kind string) bool { return kind != domain.ProviderOllama }
+
+func (s *Server) probeChatGPTProvider(ctx context.Context, id string) *domain.ProviderTestResult {
+	start := time.Now()
+	token, err := s.chatGPT.accessToken(ctx, id, "")
+	if err != nil {
+		return &domain.ProviderTestResult{Message: err.Error()}
+	}
+	models, err := s.chatGPT.models(ctx, token)
+	if errors.Is(err, errChatGPTSignIn) {
+		token, err = s.chatGPT.accessToken(ctx, id, token)
+		if err == nil {
+			models, err = s.chatGPT.models(ctx, token)
+		}
+	}
+	result := &domain.ProviderTestResult{OK: err == nil, Models: models, Latency: time.Since(start).Milliseconds(), Message: "连接成功"}
+	if err != nil {
+		result.Message = err.Error()
+	}
+	return result
+}

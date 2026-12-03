@@ -55,6 +55,10 @@ export const PROVIDER_KINDS: ProviderKindDef[] = [
     api: { kind: 'anthropic' },
   },
   {
+    kind: 'chatgpt', group: '国际', label: 'ChatGPT 订阅', short: 'GPT', color: '#10a37f',
+    desc: '用 ChatGPT 账号登录', fields: [], catalog: [], api: { kind: 'chatgpt' },
+  },
+  {
     kind: 'openai', group: '国际', label: 'OpenAI', short: 'O', color: '#10a37f', desc: 'GPT 系列模型',
     fields: [key('sk-...'), officialBase('https://api.openai.com/v1')],
     catalog: [
