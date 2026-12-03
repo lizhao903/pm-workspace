@@ -545,6 +545,10 @@ IM 里的群聊和私聊（CT-02，0028，表 `conversations`、`conversation_me
 | POST | `/api/agent-providers` | `{name,kind,base_url,model,enabled?,api_key,extra?}`；`kind` 为 `openai`/`anthropic`/`gemini`/`ollama` |
 | PATCH | `/api/agent-providers/{id}` | `api_key` 省略表示不改，传空串表示清空 |
 | DELETE | `/api/agent-providers/{id}` | |
+| POST | `/api/agent-providers/chatgpt/oauth` | 发起本机浏览器授权，body 为 `{name?,provider_id?}`，回 `{id,authorization_url}` |
+| GET | `/api/agent-providers/chatgpt/oauth/{attempt}` | 查询本次登录，回 `{status,message?,provider?,authorization_url?}`，状态为 `pending`、`connected`、`needs_consent` 或 `failed`；授权码失效时以新的 `authorization_url` 继续授权 |
+| DELETE | `/api/agent-providers/chatgpt/oauth/{attempt}` | 取消尚未进入凭据交换的登录请求 |
+| POST | `/api/agent-providers/{id}/chatgpt/sign-out` | 断开订阅使用授权，回更新后的 `AgentProvider`。本地凭据已清除但远程撤销未确认时额外返回 `warning` |
 | POST | `/api/agent-providers/{id}/default` | 设为默认供应商，同时取消原默认 |
 | POST | `/api/agent-providers/{id}/test` | 连通性探测，顺带拉回可用模型列表：`{ok,latency_ms,message,models?}`。探测失败也是 200 + `ok=false`，`message` 只有归类后的说法，不回显上游原文 |
 
@@ -556,10 +560,13 @@ IM 里的群聊和私聊（CT-02，0028，表 `conversations`、`conversation_me
 - `api_key_masked` 用保险箱的 `hint` 规则（见「凭证保险箱」一节）。换密钥会换一个新条目、删掉旧条目；删服务商连带删条目。
 - 条目在 `/api/secrets` 被单独删掉时，该服务商按「未配置 API Key」处理（`has_api_key=false`）。
 
-**`kind` 是协议，不是厂商。**四种协议各自的端点、鉴权和 `/test` 拉模型列表的方式：
+- ChatGPT 订阅使用 [OpenAI 的 Sign in with ChatGPT 开源接入流程](https://developers.openai.com/siwc/token-sharing-open-source)。授权使用 `127.0.0.1` 临时回调，授权码失效时保留已签发的注册并重新发起一次授权。服务商回 `kind=chatgpt`，以 `oauth_connected` 和 `oauth_account` 表示连接及账号。令牌存放于凭证保险箱。断开后可在设置页重新连接。删除服务商时如未确认远程撤销，响应中的 `data` 含 `warning`。
+
+各协议的端点、鉴权和 `/test` 模型列表如下。
 
 | kind | 默认 base_url | 对话端点 | 鉴权 | `/test` 探测 |
 |---|---|---|---|---|
+| `chatgpt` | `https://api.openai.com/v1`（固定） | `POST {base}/responses`（SSE） | ChatGPT OAuth Bearer | `GET {base}/models`，取可显示的 `models[].slug` |
 | `openai` | `https://api.openai.com/v1` | `POST {base}/chat/completions`（SSE） | `Authorization: Bearer` | `GET {base}/models`，取 `data[].id` |
 | `anthropic` | `https://api.anthropic.com` | `POST {base}/v1/messages`（SSE，Messages API） | `x-api-key` + `anthropic-version: 2023-06-01` | `GET {base}/v1/models?limit=1000`，取 `data[].id` |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `POST {base}/models/{model}:streamGenerateContent?alt=sse` | query 上的 `key` | `GET {base}/models`，取 `models[].name` 去掉 `models/` 前缀 |

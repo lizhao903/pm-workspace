@@ -30,7 +30,7 @@ const KERNEL: SubnavItem<string>[] = [
   { key: 'workspace', label: '工作台与模块', desc: '切换工作台、选功能模块' },
   { key: 'plugins', label: '插件', desc: '安装、启停、卸载功能插件' },
   { key: 'connectors', label: '连接器', desc: '对接外部工具' },
-  { key: 'providers', label: '模型服务商', desc: 'API Key 与接口地址' },
+  { key: 'providers', label: '模型服务商', desc: 'API Key 与 ChatGPT 登录' },
   { key: 'executors', label: '执行器', desc: '本机 CLI 执行器配置' },
   { key: 'agents', label: 'Agent', desc: '工作助手' },
   // SPEC-settings-24：交给 Claude Code 时可选的执行要求

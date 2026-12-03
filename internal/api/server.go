@@ -47,10 +47,12 @@ const maxUploadBytes = 1 << 30
 var recordingAudioPath = regexp.MustCompile(`^/api/recording/recordings/[^/]+/(audio|capture/stop)$`)
 
 type Options struct {
-	Version string
-	UI      http.Handler // 为 nil 时非 /api 路径直接 404（--dev 下前端由 vite 提供）
-	Dev     bool         // 开发模式：放开 CORS 供 vite 的 5173 直连
-	Logger  *slog.Logger // 为 nil 时用 slog.Default()
+	// ChatGPTStore resolves OAuth credentials through the local SQLite vault.
+	ChatGPTStore ChatGPTStore
+	Version      string
+	UI           http.Handler // 为 nil 时非 /api 路径直接 404（--dev 下前端由 vite 提供）
+	Dev          bool         // 开发模式：放开 CORS 供 vite 的 5173 直连
+	Logger       *slog.Logger // 为 nil 时用 slog.Default()
 
 	// ClaudeBin / RunTimeout 只给「用本机 Claude Code 执行任务」那条链路用。
 	// 都留空即 runner 的默认值（PATH 里的 claude、10 分钟）。
@@ -126,6 +128,7 @@ type Options struct {
 }
 
 type Server struct {
+	chatGPT     *chatGPTOAuth
 	executorsMu sync.Mutex
 	st          store.Store
 	opt         Options
@@ -181,6 +184,12 @@ func New(st store.Store, opts Options) *Server {
 			s.agentSvc.Connectors = opts.Connectors
 		}
 	}
+	chatGPTStore := opts.ChatGPTStore
+	if chatGPTStore == nil {
+		chatGPTStore, _ = st.(ChatGPTStore)
+	}
+	s.chatGPT = newChatGPTOAuth(chatGPTStore)
+	s.agentSvc.ChatGPTToken = s.chatGPT.accessToken
 	s.loadFsRoots()
 	s.h = s.build()
 	return s
@@ -318,6 +327,10 @@ func (s *Server) routes(m routeRegistrar) {
 	// ServeMux 按最具体的模式匹配，不会被 {id} 吃掉；仍按从具体到宽泛的顺序写，便于目视核对。
 	m.HandleFunc("GET /api/agent-providers", s.handleListProviders)
 	m.HandleFunc("POST /api/agent-providers", s.handleCreateProvider)
+	m.HandleFunc("POST /api/agent-providers/chatgpt/oauth", s.handleStartChatGPT)
+	m.HandleFunc("GET /api/agent-providers/chatgpt/oauth/{attempt}", s.handleChatGPTStatus)
+	m.HandleFunc("DELETE /api/agent-providers/chatgpt/oauth/{attempt}", s.handleCancelChatGPT)
+	m.HandleFunc("POST /api/agent-providers/{id}/chatgpt/sign-out", s.handleChatGPTSignOut)
 	m.HandleFunc("POST /api/agent-providers/{id}/default", s.handleSetDefaultProvider)
 	m.HandleFunc("POST /api/agent-providers/{id}/test", s.handleTestProvider)
 	m.HandleFunc("PATCH /api/agent-providers/{id}", s.handleUpdateProvider)

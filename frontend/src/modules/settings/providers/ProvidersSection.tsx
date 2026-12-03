@@ -31,6 +31,7 @@ export function ProvidersSection() {
     const k = uiKindOf(p)
     const check = checks[p.id]
     const st = statusOf(p, check)
+    const needsLogin = p.kind === 'chatgpt' && !p.oauth_connected && p.enabled
     return (
       <button key={p.id} type="button" className={cls('pv-card', editing?.id === p.id && 'sel')} data-provider={p.id}
         onClick={() => setOpen({ mode: 'edit', id: p.id })}>
@@ -38,11 +39,11 @@ export function ProvidersSection() {
         <span className="pv-text">
           <span className="pv-name" title={p.name}>{p.name}{p.is_default && <Tag>默认</Tag>}</span>
           <span className={cls('pv-hint', st === 'error' && 'danger-text')}>
-            {st === 'error' ? '连接异常，点开看原因' : `${kindOf(k).label} · ${p.model ? `默认模型 ${p.model}` : '还没选默认模型'}`}
+            {st === 'error' ? '连接异常，点开看原因' : `${p.oauth_account || kindOf(k).label} · ${p.model ? `默认模型 ${p.model}` : '还没选默认模型'}`}
           </span>
         </span>
         <span className="pv-st">
-          <Pill label={testingId === p.id ? '测试中' : STATUS[st].label} color={STATUS[st].color} />
+          <Pill label={testingId === p.id ? '测试中' : needsLogin ? '待登录' : STATUS[st].label} color={STATUS[st].color} />
           {check && <span className="pv-hint">{timeAgo(check.at)}检查</span>}
         </span>
       </button>
@@ -52,7 +53,7 @@ export function ProvidersSection() {
   return (
     <div className="page pv-page">
       <PageTitle parent="设置" count={q.data ? `${list.length} 个已接入` : undefined}
-        desc="配好 API Key 和地址、测通之后，选一个默认模型，Agent 和会话就能用">模型服务商</PageTitle>
+        desc="连接模型服务并选择默认模型，供 Agent 和会话使用">模型服务商</PageTitle>
       <QueryState query={q}>
         {() => (
           <>

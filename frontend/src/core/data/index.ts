@@ -40,7 +40,7 @@ export { runFinished, useTaskRuns, useTaskRun, useCancelRun, streamRun, decideRu
 export { useRunners, useDetectRunners, useDeepSeekSmoke, useStartDeepSeekSmoke } from './runners'
 export { workdirUsable, useWorkdirCheck, useFsBrowse, useFsShortcuts, useFsRoots, useAddFsRoot, useRemoveFsRoot, fsCrumbs } from './fs'
 export {
-  useAgentProviders, useProviderModels, providerModelIds, loadProviderModels, defaultProvider, useAgentSessions, useAgentMessages, useCreateAgentSession, usePatchAgentSession,
+  useAgentProviders, useProviderModels, providerModelIds, loadProviderModels, defaultProvider, providerEnabled, useAgentSessions, useAgentMessages, useCreateAgentSession, usePatchAgentSession,
   useDeleteAgentSession, useRemoveAgentMessages, useRunningAgentSessions, useStopAgentSession, useSwitchSessionModel, streamChat, streamDecision, streamDebugChat, setFirstMessage, firstMessageOf,
 } from './agent'
 export type {
@@ -85,7 +85,7 @@ export type {
   LastDelivery,
 } from './webhooks'
 export {
-  providersApi, useProviderChecks, useCreateProvider, usePatchProvider, useDeleteProvider, useSetDefaultProvider, useTestProvider,
+  providersApi, useProviderChecks, useCreateProvider, usePatchProvider, useDeleteProvider, useSetDefaultProvider, useTestProvider, useChatGPTLoginStatus, useChatGPTProviderChange,
 } from './providers'
 export type { ProviderProtocol, ProviderInput, ProviderPatch, ProviderCheck } from './providers'
 export {

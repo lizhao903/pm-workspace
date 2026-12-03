@@ -417,6 +417,7 @@ func run(cfg config) error {
 	plugins.SetObjectCreator(objects)
 	// 插件用模型和 Agent（SOP-01c）：口径同对话接口，Agent 的写操作走外层包装，审计、事件照常
 	// 任务交给工作台 Agent 执行（TSK-0460）用同一份：服务商熔断状态插件和任务执行共用
+	opts.ChatGPTStore = st
 	opts.Agent = &agent.Service{Store: objects, Connectors: opts.Connectors, PluginSkills: plugins.Skills}
 	plugins.SetAgent(opts.Agent)
 	// 外部插件的 host.agent.run 用同一个模型服务

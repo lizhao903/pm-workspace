@@ -195,3 +195,37 @@ describe('模型服务商页', () => {
     expect(await screen.findByText('还没接模型服务商，从下面挑一家接入')).toBeInTheDocument()
   })
 })
+
+it('通过 ChatGPT 登录接入订阅账号，保存可选模型且无需 API Key', async () => {
+  const row = prov({
+    id: 'apv_gpt', kind: 'chatgpt', name: 'ChatGPT 订阅', model: 'gpt-fake',
+    oauth_account: 'person@example.test', oauth_connected: true,
+    last_test: { ok: true, latency_ms: 10, message: '连接成功', models: ['gpt-fake', 'gpt-other'], at: new Date().toISOString() },
+  })
+  const authorization = 'https://auth.openai.com/test-authorization'
+  const start = '/api/agent-providers/chatgpt/oauth'
+  let connected = false
+  const calls: Call[] = []
+  vi.stubGlobal('open', vi.fn(() => null))
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    const path = String(url).replace(/^https?:\/\/[^/]+/, '')
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    calls.push({ method, path, body })
+    if (path === start && method === 'POST') return Response.json({ data: { id: 'attempt', authorization_url: authorization } })
+    if (path === start + '/attempt') {
+      connected = true
+      return Response.json({ data: { status: 'connected', provider: row } })
+    }
+    if (path === '/api/agent-providers') return Response.json({ data: connected ? [row] : [] })
+    return new Response('{}', { status: 404 })
+  }))
+  renderPage()
+  await userEvent.click(await screen.findByRole('button', { name: /ChatGPT 订阅.*接入/ }))
+  const drawer = screen.getByRole('dialog')
+  expect(within(drawer).queryByLabelText('API Key')).toBeNull()
+  await userEvent.click(within(drawer).getByRole('button', { name: 'Continue with ChatGPT' }))
+  expect(await screen.findByRole('radio', { name: /gpt-other/ })).toBeInTheDocument()
+  expect(screen.getByRole('dialog')).toHaveTextContent('person@example.test')
+  expect(writes(calls)).toEqual([['POST', start, { name: 'ChatGPT 订阅' }]])
+})
