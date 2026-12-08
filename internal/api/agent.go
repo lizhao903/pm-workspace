@@ -511,15 +511,9 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	// 明文密钥在这里取出，只交给 agent.New 放进请求头/query，绝不进响应或日志。
-	key, err := s.st.ProviderAPIKey(ctx, provider.ID)
+	chat, err := s.providerChat(ctx, provider)
 	if err != nil {
 		s.fail(w, r, err)
-		return
-	}
-	chat, err := agent.New(provider.Kind, provider.BaseURL, key)
-	if err != nil {
-		s.fail(w, r, validationf("%v", err))
 		return
 	}
 
@@ -700,13 +694,17 @@ func (s *Server) resolveProvider(ctx context.Context, id string) (*domain.AgentP
 	}
 	// ListProviders 把默认的排在最前。
 	for _, p := range list {
-		if p.IsDefault {
+		if p.IsDefault && !p.NeedsChatGPTLogin() {
+			return p, nil
+		}
+	}
+	for _, p := range list {
+		if !p.NeedsChatGPTLogin() {
 			return p, nil
 		}
 	}
 	if len(list) > 0 {
-		// 有供应商但没有一个被标为默认（比如刚删掉了原来的默认项），用第一条。
-		return list[0], nil
+		return nil, validationf("%s", errChatGPTSignIn.Error())
 	}
 
 	s.log.Info("no agent provider configured, creating local ollama default",

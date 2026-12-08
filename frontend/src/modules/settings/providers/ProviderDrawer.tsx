@@ -14,6 +14,7 @@ import { Button, cls, ConfirmDialog, Drawer, Field, Input, Select, Tag } from '.
 import { CAP_LABEL, keyOptional, type FieldKey, type ProviderKindDef } from './catalog'
 import { createBody, fallbackOptions, initialForm, missingFields, modelList, patchBody, statusOf, type ProviderForm } from './model'
 import { ProviderLogo } from './ProviderLogo'
+import { ChatGPTLogin } from './ChatGPTLogin'
 
 const SOURCE_HINT = {
   tested: '服务商实际返回的模型',
@@ -37,6 +38,7 @@ export function ProviderDrawer({ def, provider, providers = [], check, testing, 
   onClose: () => void
 }) {
   const creating = !provider
+  const chatGPT = def.kind === 'chatgpt'
   const [form, setForm] = useState<ProviderForm>(() => initialForm(def, provider))
   const [baseline, setBaseline] = useState(form)
   const [show, setShow] = useState(false)
@@ -104,7 +106,11 @@ export function ProviderDrawer({ def, provider, providers = [], check, testing, 
   function del() {
     if (!provider) return
     remove.mutate(provider.id, {
-      onSuccess: () => { setConfirm(null); onClose() },
+      onSuccess: (result) => {
+        setConfirm(null)
+        if (result?.warning) window.alert(result.warning)
+        onClose()
+      },
       onError: (e) => { setConfirm(null); setError(`删除失败：${errorText(e)}`) },
     })
   }
@@ -135,7 +141,7 @@ export function ProviderDrawer({ def, provider, providers = [], check, testing, 
           {!creating && <Button variant="danger-ghost" disabled={busy} onClick={() => setConfirm('delete')}>删除服务商</Button>}
           <div className="spacer" />
           <Button onClick={requestClose}>取消</Button>
-          <Button variant="primary" disabled={busy} onClick={() => save(false)}>{creating ? '接入' : '保存'}</Button>
+          {(!chatGPT || !creating) && <Button variant="primary" disabled={busy} onClick={() => save(false)}>{creating ? '接入' : '保存'}</Button>}
         </>
       )}>
       <div className="pv-form">
@@ -161,6 +167,9 @@ export function ProviderDrawer({ def, provider, providers = [], check, testing, 
           hint={`同一家接多个账号时用来区分，比如「${def.label} 公司账号」`}>
           <Input value={form.name} invalid={nameBad} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         </Field>
+
+        {chatGPT && <ChatGPTLogin provider={provider} name={form.name} disabled={busy}
+          onConnected={(p) => { reset(p); if (creating) onCreated(p) }} />}
 
         {def.fields.map((f) => {
           const bad = tried && missing.includes(f.key)
@@ -202,14 +211,14 @@ export function ProviderDrawer({ def, provider, providers = [], check, testing, 
           </div>
         )}
 
-        <div className="pv-test-line">
+        {(!chatGPT || provider?.oauth_connected) && <div className="pv-test-line">
           <Button variant="outline" disabled={busy || testing} onClick={() => save(true)}>
             {testing ? '测试中…' : creating ? '接入并测试' : hasChanges ? '保存并测试' : '测试连接'}
           </Button>
           {testLine()}
-        </div>
+        </div>}
 
-        <div className="field">
+        {(!chatGPT || provider) && <div className="field">
           <span className="field-label">默认模型<span className="pv-field-hint">会话和 Agent 没指定模型时用它；点一个设为默认</span></span>
           {models.rows.length ? (
             <>
@@ -234,21 +243,21 @@ export function ProviderDrawer({ def, provider, providers = [], check, testing, 
                 })}
               </div>
             </>
-          ) : <span className="pv-muted">在上面「模型 ID」里填了之后这里会列出来</span>}
-        </div>
+          ) : <span className="pv-muted">{chatGPT ? '登录并授权后会列出可用模型' : '在上面「模型 ID」里填了之后这里会列出来'}</span>}
+        </div>}
 
-        <Field label={<>失败时改用<span className="pv-field-hint">它连不上、返回 5xx 被暂停调用（熔断）时，改用这个服务商和它的默认模型</span></>}>
+        {(!chatGPT || provider) && <Field label={<>失败时改用<span className="pv-field-hint">它连不上、返回 5xx 被暂停调用（熔断）时，改用这个服务商和它的默认模型</span></>}>
           <Select aria-label="失败时改用" value={form.fallback} options={fallbackOptions(providers, provider?.id, form.fallback)}
             onValueChange={(v) => setForm({ ...form, fallback: v })} />
-        </Field>
+        </Field>}
 
-        <label className="pv-switch-row">
+        {(!chatGPT || provider) && <label className="pv-switch-row">
           <span><span className="field-label">启用</span><span className="pv-muted">停用后它下面的模型都不能用，配置保留</span></span>
           <span className="pv-switch-line">
             <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
             <span className="pv-switch" />
           </span>
-        </label>
+        </label>}
       </div>
 
       <ConfirmDialog open={confirm === 'clear-key'} danger title="清空 API Key？" confirmLabel="清空" busy={patch.isPending}
@@ -258,7 +267,7 @@ export function ProviderDrawer({ def, provider, providers = [], check, testing, 
       <ConfirmDialog open={confirm === 'delete'} danger title={`删除「${provider?.name ?? ''}」？`} confirmLabel="删除" busy={remove.isPending}
         onCancel={() => setConfirm(null)} onConfirm={del}
         impacts={[
-          '保险箱里它的 API Key 一起删掉',
+          chatGPT ? '此服务商的 ChatGPT 连接会一并解除' : '保险箱里它的 API Key 一起删掉',
           ...(provider?.is_default ? ['它是默认服务商，删除后最早接入的启用服务商成为默认'] : []),
         ]}>
         删除后用它的会话需要换一个服务商才能继续对话。

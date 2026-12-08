@@ -385,13 +385,9 @@ func (s *Server) resumeRunner(ctx context.Context, session *domain.AgentSession,
 	if err != nil {
 		return nil, err
 	}
-	key, err := s.st.ProviderAPIKey(ctx, provider.ID)
+	chat, err := s.providerChat(ctx, provider)
 	if err != nil {
 		return nil, err
-	}
-	chat, err := agent.New(provider.Kind, provider.BaseURL, key)
-	if err != nil {
-		return nil, validationf("%v", err)
 	}
 	model := session.Model
 	if model == "" {

@@ -187,13 +187,9 @@ func (s *Server) debugRunner(ctx context.Context, ag *domain.Agent, grants map[s
 	if err != nil {
 		return nil, err
 	}
-	key, err := s.st.ProviderAPIKey(ctx, provider.ID)
+	chat, err := s.providerChat(ctx, provider)
 	if err != nil {
 		return nil, err
-	}
-	chat, err := agent.New(provider.Kind, provider.BaseURL, key)
-	if err != nil {
-		return nil, validationf("%v", err)
 	}
 	model := ag.Model
 	if model == "" {

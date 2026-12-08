@@ -13,7 +13,7 @@ import { queryClient } from './queryClient'
 
 // ---- 类型（形状以 internal/domain 为准） ----
 
-export type AgentProviderKind = 'openai' | 'gemini' | 'ollama'
+export type AgentProviderKind = 'openai' | 'gemini' | 'ollama' | 'chatgpt'
 
 // api_key 永远不出现在响应里，只有脱敏后的 api_key_masked 和 has_api_key
 export type AgentProvider = {
@@ -26,6 +26,8 @@ export type AgentProvider = {
   is_default: boolean
   api_key_masked: string
   has_api_key: boolean
+  oauth_connected?: boolean
+  oauth_account?: string
   extra: Record<string, unknown>
   created_at: string
   updated_at: string
@@ -153,7 +155,7 @@ export function useProviderModels(providerId: string, enabled = true) {
  */
 export function providerModelIds(p: AgentProvider): string[] {
   const manual = typeof p.extra?.model_ids === 'string' ? p.extra.model_ids.split(/[\s,，]+/).filter(Boolean) : []
-  const tested = queryClient.getQueryData<ProviderTestResult>(agentKeys.models(p.id))?.models ?? []
+  const tested = queryClient.getQueryData<ProviderTestResult>(agentKeys.models(p.id))?.models ?? p.last_test?.models ?? []
   return [...new Set([...(p.model ? [p.model] : []), ...manual, ...tested])]
 }
 
@@ -164,7 +166,9 @@ export function loadProviderModels(providerId: string) {
 }
 
 /** 默认服务商，同后端：标了默认且启用的，没有取第一个启用的 */
-export const defaultProvider = (list: readonly AgentProvider[]) => list.find((p) => p.is_default && p.enabled) ?? list.find((p) => p.enabled)
+export const providerEnabled = (p: AgentProvider) => p.enabled && (p.kind !== 'chatgpt' || !!p.oauth_connected)
+
+export const defaultProvider = (list: readonly AgentProvider[]) => list.find((p) => p.is_default && providerEnabled(p)) ?? list.find(providerEnabled)
 
 /**
  * 会话列表（P0-S1）：默认是全局会话，最近更新的在前（后端排序）；q 搜标题+消息正文、projectId 按项目筛，

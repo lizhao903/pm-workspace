@@ -31,6 +31,8 @@ const maxNameRunes = 80
 // DefaultKind 是不传 kind 时的类型。
 const DefaultKind = "api_key"
 
+const ChatGPTKind = "chatgpt_oauth"
+
 var kindRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 // Secret 是保险箱条目对外的样子：没有明文，也没有密文。
@@ -135,10 +137,14 @@ func (v *Vault) Create(ctx context.Context, name, kind, value string) (*Secret, 
 		return nil, err
 	}
 	now := nowStr()
+	hint := Hint(value)
+	if kind == ChatGPTKind {
+		hint = "ChatGPT OAuth"
+	}
 	if _, err := v.d.W.ExecContext(ctx, `INSERT INTO vault_secrets
 		(id, name, kind, hint, key_id, nonce, ciphertext, version, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-		id, name, kind, Hint(value), v.keyID, nonce, ct, now, now); err != nil {
+		id, name, kind, hint, v.keyID, nonce, ct, now, now); err != nil {
 		return nil, fmt.Errorf("insert secret: %w", err)
 	}
 	return v.Get(ctx, id)
@@ -179,12 +185,16 @@ func (v *Vault) Rotate(ctx context.Context, id, value string) (*Secret, error) {
 		return nil, err
 	}
 	var ver int
-	err := v.d.W.QueryRowContext(ctx, `SELECT version FROM vault_secrets WHERE id=?`, id).Scan(&ver)
+	var kind string
+	err := v.d.W.QueryRowContext(ctx, `SELECT version, kind FROM vault_secrets WHERE id=?`, id).Scan(&ver, &kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, notFound()
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read secret version: %w", err)
+	}
+	if kind == ChatGPTKind {
+		return nil, validation("manage ChatGPT OAuth from model provider settings")
 	}
 	nonce, ct, err := v.seal(id, ver+1, value)
 	if err != nil {

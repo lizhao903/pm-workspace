@@ -311,7 +311,9 @@ export function whoUsable(w: ChatWho): { usable: boolean; note?: string } {
     case 'pending': return { usable: false }
     case 'provider':
       if (!w.provider) return { usable: false, note: '这个服务商已删除，只能回看' }
-      return w.provider.enabled ? { usable: true } : { usable: false, note: '这个服务商已停用，只能回看' }
+      if (!w.provider.enabled) return { usable: false, note: '这个服务商已停用，只能回看' }
+      if (w.provider.kind === 'chatgpt' && !w.provider.oauth_connected) return { usable: false, note: '请在设置 → 模型服务商中重新登录 ChatGPT' }
+      return { usable: true }
   }
 }
 
@@ -322,7 +324,8 @@ export function whoUsable(w: ChatWho): { usable: boolean; note?: string } {
 export function modelLabel(providerId: string, model: string, providers: readonly AgentProvider[]): { text: string; disabled: boolean; gone: boolean } {
   const p = providers.find((x) => x.id === providerId)
   const name = p ? p.name || '未命名' : '已删除的服务商'
-  return { text: `${name} · ${model || '默认模型'}${p && !p.enabled ? '（已停用）' : ''}`, disabled: !!p && !p.enabled, gone: !p }
+  const issue = p && (!p.enabled ? '已停用' : p.kind === 'chatgpt' && !p.oauth_connected ? '待登录' : '')
+  return { text: `${name} · ${model || '默认模型'}${issue ? `（${issue}）` : ''}`, disabled: !!issue, gone: !p }
 }
 
 /** 会话筛选的取值：Agent id，或者下面两个特殊值 */
